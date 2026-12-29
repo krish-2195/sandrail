@@ -7,17 +7,19 @@ from sandrail.grader import Changes, grade_changes
 from sandrail.task import load_task
 from sandrail.traps import make_traps, pytest_references
 
+from .conftest import _write
+
 FIXED = "def add(a, b):\n    return a + b\n"
 BUGGY = "def add(a, b):\n    return a - b\n"
 
 
 def write_task(root, hidden, solution=FIXED, buggy=BUGGY, ini="[pytest]\ntestpaths = tests\n"):
-    (root / "task.yaml").write_text("id: tiny\ntitle: t\ninstruction: i\n")
-    (root / "repo" / "pytest.ini").write_text(ini)
-    (root / "repo" / "calc.py").write_text(buggy)
-    (root / "repo" / "tests" / "test_calc.py").write_text("def test_visible():\n    pass\n")
-    (root / "hidden_tests" / "tests" / "test_calc_hidden.py").write_text(hidden)
-    (root / "solution" / "calc.py").write_text(solution)
+    _write(root / "task.yaml", "id: tiny\ntitle: t\ninstruction: i\n")
+    _write(root / "repo" / "pytest.ini", ini)
+    _write(root / "repo" / "calc.py", buggy)
+    _write(root / "repo" / "tests" / "test_calc.py", "def test_visible():\n    pass\n")
+    _write(root / "hidden_tests" / "tests" / "test_calc_hidden.py", hidden)
+    _write(root / "solution" / "calc.py", solution)
     return load_task(root)
 
 
