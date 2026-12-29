@@ -524,6 +524,11 @@ def _usable_traps(task: Task, traps: TrapSet, factory: Callable[[Path], Sandbox]
     return None
 
 
+def _new_seed() -> int:
+    # Not random.randrange(): that would change the random numbers of a program that uses Sandrail.
+    return random.SystemRandom().randrange(2**32)
+
+
 def _hidden_data(task: Task) -> dict[str, bytes]:
     return {rel: src.read_bytes() for rel, src in task.hidden_test_files().items()}
 
@@ -533,7 +538,7 @@ def _task_traps(task: Task, factory: Callable[[Path], Sandbox]) -> list[tuple[Tr
     if key not in _TRAP_CACHE:
         rounds = []
         for i in range(MAX_ROUNDS if task.solution_files() else 0):
-            traps = make_traps(_hidden_data(task), i, random.randrange(2**32))
+            traps = make_traps(_hidden_data(task), i, _new_seed())
             if not traps.files:
                 break
             usable = _usable_traps(task, traps, factory)
@@ -586,7 +591,7 @@ def _check_traps(
             # The original must pass again, and so must a trap that expects something else again.
             _, real = _run_tests(task, writes, deletions, hidden, factory, run_all=True)
             suspects = {c for c in suspects if (real or {}).get(c) == "passed"}
-            fresh = make_traps(hidden, i, random.randrange(2**32))
+            fresh = make_traps(hidden, i, _new_seed())
             suspects &= _usable_traps(task, fresh, factory) or set()
             suspects = (passing(fresh, suspects) or set()) if suspects else suspects
             if not suspects:
