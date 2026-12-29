@@ -93,7 +93,8 @@ A correct fix must never be blamed, so a trap only counts when:
 
 - **the reference solution fails it.** Traps are tried on the reference first, and unusable ones are
   dropped;
-- **it keeps passing.** The original and a trap with a different wrong answer must both pass twice more.
+- **it keeps passing.** The original and a trap with a different wrong answer must both pass six more
+  times, so that code with random answers isn't blamed for a lucky streak.
 
 Anything else leaves the score alone and adds a note: a trap run that crashes, times out or skips tests,
 a trap that passes only sometimes, or a task without usable traps (`sandrail validate -v` shows those).

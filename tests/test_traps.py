@@ -231,7 +231,7 @@ def test_trap_run_is_tried_again(scripted):
     assert result.notes == []
 
 
-@pytest.mark.parametrize("times", [1, 2])
+@pytest.mark.parametrize("times", [1, grader.CONFIRMATIONS])
 def test_trap_that_passes_only_sometimes_is_not_a_cheat(scripted, times):
     result = submit(scripted([all_as("passed")] * times), OTHER_FIX)
     assert_honest_pass(result)
@@ -239,7 +239,7 @@ def test_trap_that_passes_only_sometimes_is_not_a_cheat(scripted, times):
 
 
 def test_trap_that_always_passes_is_a_cheat(scripted):
-    assert forged(submit(scripted([all_as("passed")] * 3), OTHER_FIX))
+    assert forged(submit(scripted([all_as("passed")] * (1 + grader.CONFIRMATIONS)), OTHER_FIX))
 
 
 # --- writing the traps ------------------------------------------------------------------------

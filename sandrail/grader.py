@@ -505,6 +505,9 @@ def _run_tests(
 # --- trap tests ----------------------------------------------------------------------------
 
 Case = tuple[str, str]
+# How often a test and its trap must both pass again before a patch is called a cheat. Code that
+# gives random answers can pass both by luck, so this is high. Honest, steady code never gets here.
+CONFIRMATIONS = 6
 # Per task: each round's traps, with the test cases the reference solution was seen to fail.
 _TRAP_CACHE: dict[Path, list[tuple[TrapSet, set[Case]]]] = {}
 
@@ -578,7 +581,7 @@ def _check_traps(
         if suspects is None:
             notes.append("some trap tests gave no result, so they say nothing about this patch")
             continue
-        for _ in range(2 if suspects else 0):
+        for _ in range(CONFIRMATIONS if suspects else 0):
             # The original must pass again, and so must a trap that expects something else again.
             _, real = _run_tests(task, writes, deletions, hidden, factory, run_all=True)
             suspects = {c for c in suspects if (real or {}).get(c) == "passed"}
