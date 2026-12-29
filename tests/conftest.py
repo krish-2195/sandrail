@@ -17,6 +17,12 @@ def _write(path: Path, text: str) -> None:
 
 
 @pytest.fixture
+def no_traps(monkeypatch) -> None:
+    """For tests whose hidden test counts its own runs: trap tests would add to the count."""
+    monkeypatch.setattr("sandrail.grader._check_traps", lambda *args: ([], 0, []))
+
+
+@pytest.fixture
 def tiny_task(tmp_path: Path) -> Path:
     """A minimal task: add() subtracts instead of adding."""
     root = tmp_path / "tiny"

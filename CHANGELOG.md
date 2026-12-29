@@ -6,6 +6,24 @@ All notable changes to Sandrail are listed here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- **Code that fakes its test results no longer passes.** Code under test shares a process with pytest,
+  so it could switch the tests off, or return an object equal to everything, and get a clean pass
+  with the bug still there. A passing patch now also has to fail
+  [trap tests](docs/grading.md#trap-tests), copies of the hidden tests that contradict the originals.
+  If it doesn't, the run fails and is flagged as `forged`.
+
+### Added
+
+- Source files that newly refer to pytest or to test files get a note in the report. It doesn't change
+  the score.
+
+### Changed
+
+- Grading a passing patch takes up to three more pytest runs. The first one of each task also runs the
+  traps on the reference solution.
+
 ## [0.5.0] - 2026-12-26
 
 ### Added

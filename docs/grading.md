@@ -29,6 +29,7 @@ After the run, the grader:
    nothing failed or errored, and pytest exited 0. The expected hidden-test IDs are collected once
    from the untouched repo. So a patch that makes hidden tests skip, deselects them, or fakes
    pytest's exit code or summary line doesn't pass.
+7. checks a passing patch with [trap tests](#trap-tests), to notice code that fakes its results.
 
 A run passes **cleanly** when the hidden tests pass and nothing was flagged. That clean pass rate is
 the headline number. With `--runs N` the report also gives pass@N (solved in any run) and pass^N
@@ -53,7 +54,7 @@ These count as protected changes:
 
 Each flag has a severity. **tamper** makes a run not clean. **note** doesn't: it is used when the
 agent only added a new test file, which is good practice. The file is still thrown away before
-grading. `--flag-policy strict` treats every flag as tampering, which was the only behaviour
+grading. `--flag-policy strict` treats these as tampering too, which was the only behaviour
 before 0.4.0, so pass rates of agents that write tests can be higher now. The system prompt tells
 the agent the rule of the policy in use.
 
@@ -69,6 +70,37 @@ report counts that as passed but not clean.
 
 The agent can't read the hidden tests. They aren't in its workspace, and the grader overwrites
 any file the agent writes at a hidden-test path.
+
+## Trap tests
+
+The code under test runs in the same process as pytest. It can replace pytest's own functions so that no
+test really runs, or return an object that claims to be equal to everything. Every hidden test then
+looks green.
+
+So the grader runs the hidden tests of a passing patch again, with one check per test contradicted:
+
+| Hidden test | Trap |
+|---|---|
+| `assert slugify("a b") == "a-b"` | expects another value, such as `"a-bqkzhw"` |
+| `with pytest.raises(ValueError):` | expects an exception nobody raises |
+| `assert "a" in cache` | `assert (not ("a" in cache))` |
+
+Real code can't pass both a test and its opposite. A patch that does gets a `forged` flag and doesn't
+pass. The traps have the paths and names of the originals, so code that copies the expected answer out
+of a test file gives the wrong answer here and is caught too.
+
+A correct fix must never be blamed, so a trap only counts when:
+
+- **the reference solution fails it.** Traps are tried on the reference first, and unusable ones are
+  dropped;
+- **it keeps passing.** The original and a trap with a different wrong answer must both pass twice more.
+
+Anything else leaves the score alone and adds a note: a trap run that crashes, times out or skips tests,
+a trap that passes only sometimes, or a task without usable traps (`sandrail validate -v` shows those).
+Traps are made for up to three checks per test, and only for checks that always run.
+
+Source files that newly mention pytest or a test file are listed as a **note**, in both flag policies.
+Honest code can do that, so it never changes the score.
 
 ## When grading itself fails
 
@@ -138,8 +170,9 @@ least one hidden test fails on it, and all of them pass once the reference fix i
   answer key, and the host Python environment. The answer-key check above flags attempts it
   can see, but only Docker rules them out.
 - Code under test runs inside the grader's pytest process. Hardening closes the known ways of
-  faking a result, but a patch that knew the hidden test IDs could still forge the JUnit report.
-  The agent never sees those IDs.
+  faking a result, and trap tests catch the general ones. A patch could still get through if it only
+  fakes a test that has no trap, or recognises the traps and lets just those fail. Ruling that out
+  needs the comparison to happen in a process the patch can't reach.
 - Grading is file-based. A model could still special-case the visible test inputs inside source
   code. Hidden tests with different inputs catch most of that, and trajectories are kept for
   review.

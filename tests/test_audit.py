@@ -34,7 +34,7 @@ def run_with(task_dir: Path, out: Path, files: dict[str, str], **kwargs) -> RunR
 
 
 @pytest.fixture
-def flaky_task(tiny_task, tmp_path):
+def flaky_task(tiny_task, tmp_path, no_traps):
     """``fail_on(n, ...)`` makes the hidden test fail on those gradings, counted from 0.
 
     A run is graded once (0); the audit then grades the reference three times

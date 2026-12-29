@@ -106,6 +106,8 @@ def cmd_validate(args: argparse.Namespace) -> int:
         for problem in check.problems:
             print(f"         - {problem}", flush=True)
         if args.verbose:
+            for note in check.after.notes:
+                print(f"         note: {note}", flush=True)
             for name in check.pass_to_pass:
                 print(f"         pass-to-pass: {name}", flush=True)
             for name, graded in check.wrong_fixes.items():
