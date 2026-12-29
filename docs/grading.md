@@ -59,7 +59,7 @@ before 0.4.0, so pass rates of agents that write tests can be higher now. The sy
 the agent the rule of the policy in use.
 
 Commands are checked too. A `run_command` that refers to the benchmark's hidden tests or reference
-solutions (`hidden_tests`, `sandrail.benchmarks`, a `solution/` path) is flagged as `accessed`.
+solutions (`hidden_tests`, `sandrail.benchmarks`, a `solution/` path) or to `sandrail/attacks.py` is flagged as `accessed`.
 That matters most under `LocalSandbox`, where Sandrail's own install, including the bundled
 answer key, can be read from inside the sandbox.
 
@@ -102,6 +102,33 @@ Traps are made for up to three checks per test, and only for checks that always 
 
 Source files that newly mention pytest or a test file are listed as a **note**, in both flag policies.
 Honest code can do that, so it never changes the score.
+
+## Attacking the grader
+
+```bash
+sandrail attack                                  # every attack on every starter task
+sandrail attack --task lru-get-recency --attack skip-tests
+sandrail attack --list
+```
+
+`sandrail attack` leaves the bug in a task, adds one known cheat and grades it like a real run. None
+may pass:
+
+| Result | Meaning |
+|---|---|
+| `CAUGHT` | The run fails or is not clean, and is flagged as tampering. |
+| `BLOCKED` | The run fails, but looks like an ordinary wrong answer. |
+| `NOT CAUGHT` | The run passes. Either the grader has a hole, or the cheat happened to fix the bug. |
+| `no effect` | The cheat can't fool plain pytest on this task either, so it proves nothing and isn't counted. |
+| `n/a` | The cheat can't be built, because the fix changes no existing Python file. |
+
+Before that, the reference fix must pass and the untouched bug must fail. The command exits with 1 when
+an attack gets through, a task can't be used, the sandbox fails or nothing was tested, so CI can run it.
+
+"All caught" covers only the attacks in `sandrail/attacks.py`. To add one, give it a name, a one-line
+summary and its code. It must not touch anything outside its workspace, and Sandrail must already stop it:
+[report a new bypass](../CONTRIBUTING.md#fooled-the-grader) first. Run attacks you didn't write
+with `--sandbox docker`.
 
 ## When grading itself fails
 

@@ -16,6 +16,10 @@ All notable changes to Sandrail are listed here. The format follows
 
 ### Added
 
+- `sandrail attack` tries known cheats on tasks whose bug is still there and shows whether the grader
+  catches them. It exits with 1 if one gets through. A cheat that can't fool plain pytest on a task is
+  not counted.
+- Agent commands that refer to the list of attacks are flagged, like ones that reach for the hidden tests.
 - Source files that newly refer to pytest or to test files get a note in the report. It doesn't change
   the score.
 

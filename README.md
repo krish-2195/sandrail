@@ -56,6 +56,7 @@ confirmed four ways to do it, and we found a fifth later. Each now has a regress
 | `sandrail audit DIR` | Grades saved patches again to find scores that don't hold up |
 | `sandrail signal DIR` | Shows which tasks are too hard, useful or too easy to train a model on |
 | `sandrail import-pr owner/repo#123` | Turns a merged bug-fix PR into a draft task |
+| `sandrail attack` | Tries known cheats on the grader and shows whether each one is caught |
 | `sandrail list` | Lists the tasks, or prints them as JSON with `--json` |
 | `sandrail validate` | Checks that hidden tests fail before the fix, pass after it and aren't flaky |
 

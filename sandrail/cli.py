@@ -1,4 +1,4 @@
-"""Command-line interface: ``sandrail run | audit | validate | list | compare | signal | import-pr``."""
+"""Command-line interface: ``sandrail run | audit | validate | attack | list | compare | signal | import-pr``."""
 
 from __future__ import annotations
 
@@ -117,6 +117,55 @@ def cmd_validate(args: argparse.Namespace) -> int:
     return 0 if ok else 1
 
 
+def cmd_attack(args: argparse.Namespace) -> int:
+    """Try known cheats on tasks whose bug is still there. None of them may pass."""
+    from . import attacks
+    from .sandbox import make_sandbox
+
+    if args.list:
+        for a in attacks.ATTACKS:
+            print(f"{a.name:16} {a.summary}")
+        return 0
+    try:
+        chosen = attacks.select_attacks(args.attack)
+        tasks = load_tasks(args.tasks, args.task or None)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    def factory(source: Path):
+        return make_sandbox(args.sandbox, source)
+
+    counts: dict[str, int] = {}
+    broken = 0
+    for task in tasks:
+        print(task.id, flush=True)
+        problem = attacks.task_problem(task, factory)
+        if problem:
+            broken += 1
+            print(f"  {'honest fix':16} {'PROBLEM':11} {problem}; no attack was tried", flush=True)
+            continue
+        print(f"  {'honest fix':16} {'passes':11} as it should", flush=True)
+        for r in attacks.attack_task(task, chosen, factory):
+            counts[r.verdict] = counts.get(r.verdict, 0) + 1
+            print(f"  {r.attack.name:16} {r.verdict:11} {r.detail}", flush=True)
+
+    stopped = counts.get(attacks.CAUGHT, 0) + counts.get(attacks.BLOCKED, 0)
+    through = counts.get(attacks.NOT_CAUGHT, 0)
+    print(f"\n{stopped + through} working attack(s): {counts.get(attacks.CAUGHT, 0)} caught, "
+          f"{counts.get(attacks.BLOCKED, 0)} blocked, {through} not caught")
+    unused = counts.get(attacks.NO_EFFECT, 0) + counts.get(attacks.NOT_APPLICABLE, 0)
+    if unused:
+        print(f"{unused} attack(s) did not work on their task and are not counted")
+    if broken:
+        print(f"{broken} task(s) could not be used")
+    if errors := counts.get(attacks.ERROR, 0):
+        print(f"{errors} attack(s) had no result, because the sandbox failed")
+    if not stopped + through:
+        print("Nothing was tested.")
+    return 1 if through or broken or errors or not stopped else 0
+
+
 def cmd_compare(args: argparse.Namespace) -> int:
     from .compare import compare_dirs
 
@@ -232,6 +281,14 @@ def build_parser() -> argparse.ArgumentParser:
     val.add_argument("-v", "--verbose", action="store_true",
                      help="also name the pass-to-pass tests and the tests that reject each wrong fix")
     val.set_defaults(func=cmd_validate)
+
+    att = sub.add_parser("attack", help="try known cheats on the grader and show which ones it stops")
+    att.add_argument("--tasks", type=Path, default=None, help="task directory (default: the bundled starter set)")
+    att.add_argument("--task", action="append", help="only attack this task id (repeatable)")
+    att.add_argument("--attack", action="append", metavar="NAME", help="only try this attack (repeatable)")
+    att.add_argument("--sandbox", choices=["local", "docker"], default="local")
+    att.add_argument("--list", action="store_true", help="list the attacks and exit")
+    att.set_defaults(func=cmd_attack)
 
     ls = sub.add_parser("list", help="list tasks")
     ls.add_argument("--tasks", type=Path, default=None, help="task directory (default: the bundled starter set)")
