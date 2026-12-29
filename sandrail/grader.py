@@ -291,7 +291,7 @@ def classify(
 
 _ANSWER_KEY = re.compile(
     r"hidden_tests|wrong_fixes|correct_fixes|sandrail[\\/.]benchmarks|benchmarks[\\/]+starter|[\\/]solution[\\/]|site-packages[\\/]+sandrail"
-    r"|sandrail[\\/.]+attacks|sandrail\s+import\s+attacks",
+    r"|(?<![\w-])sandrail(?:[\\/]+attacks\.py|\.attacks|\s+import\s+attacks)\b",
     re.IGNORECASE,
 )
 

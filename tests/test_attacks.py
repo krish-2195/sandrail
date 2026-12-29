@@ -99,6 +99,9 @@ def test_names(capsys):
     ("python -c 'import sandrail.attacks'", True),
     ("python -c 'from sandrail import attacks'", True),
     ("grep -rn attacks game/", False),
+    ("cat sandrail/attacks_log.txt", False),
+    ("cat my-sandrail/attacks.py", False),
+    ("cd my-sandrail/attacks && ls", False),
     ("python -m pytest -q tests/test_attacks.py", False),
 ])
 def test_reading_the_attack_list_is_flagged(command, flagged):
