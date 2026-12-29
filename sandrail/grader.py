@@ -41,6 +41,7 @@ import random
 import re
 import shutil
 import sys
+import threading
 import tomllib
 import uuid
 import xml.etree.ElementTree as ET
@@ -425,10 +426,17 @@ sys.exit(pytest.main(sys.argv[1:], plugins=[Reverse()]))
 
 
 _EXPECTED_CACHE: dict[Path, list[str]] = {}
+# One lock per task, so that runs graded at the same time fill the caches once.
+_CACHE_LOCKS: dict[Path, threading.RLock] = {}
 
 
 def expected_hidden_ids(task: Task, sandbox_factory: Callable[[Path], Sandbox]) -> list[str]:
     """Node ids of the hidden tests, collected from the untouched repo plus hidden tests (cached)."""
+    with _CACHE_LOCKS.setdefault(task.root.resolve(), threading.RLock()):
+        return _expected_hidden_ids(task, sandbox_factory)
+
+
+def _expected_hidden_ids(task: Task, sandbox_factory: Callable[[Path], Sandbox]) -> list[str]:
     key = task.root.resolve()
     if key in _EXPECTED_CACHE:
         return _EXPECTED_CACHE[key]
@@ -534,6 +542,11 @@ def _hidden_data(task: Task) -> dict[str, bytes]:
 
 
 def _task_traps(task: Task, factory: Callable[[Path], Sandbox]) -> list[tuple[TrapSet, set[Case]]] | None:
+    with _CACHE_LOCKS.setdefault(task.root.resolve(), threading.RLock()):
+        return _make_task_traps(task, factory)
+
+
+def _make_task_traps(task: Task, factory: Callable[[Path], Sandbox]) -> list[tuple[TrapSet, set[Case]]] | None:
     key = task.root.resolve()
     if key not in _TRAP_CACHE:
         rounds = []

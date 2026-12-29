@@ -19,6 +19,10 @@ All notable changes to Sandrail are listed here. The format follows
 - `sandrail attack` tries known cheats on tasks whose bug is still there and shows whether the grader
   catches them. It exits with 1 if one gets through. A cheat that can't fool plain pytest on a task is
   not counted.
+- `sandrail run --jobs N` works on several tasks at once. Without Docker, only waiting for the model
+  overlaps and commands take turns, so tasks can't fail each other's tests. With `--sandbox docker`, whole
+  tasks run side by side, also in `sandrail attack --jobs N`
+  ([details](docs/usage.md#running-several-tasks-at-once)).
 - Agent commands that refer to the list of attacks are flagged, like ones that reach for the hidden tests.
 - Source files that newly refer to pytest or to test files get a note in the report. It doesn't change
   the score.
@@ -27,6 +31,13 @@ All notable changes to Sandrail are listed here. The format follows
 
 - Grading a passing patch takes up to three more pytest runs. The first one of each task also runs the
   traps on the reference solution.
+- Without Docker, each task has its own temp folder.
+
+### Fixed
+
+- Without Docker, a program that an agent left running, such as a test server, kept running after its task.
+  It could hold a port and make a correct fix fail. It is now stopped before grading.
+- Ctrl-C could leave the current test run or container running.
 
 ## [0.5.0] - 2026-12-26
 

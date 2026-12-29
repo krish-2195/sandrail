@@ -6,12 +6,14 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from typing import Iterable
 
 from .agent import AgentConfig
 from .audit import AuditRecord, audit_results, audited_rate
 from .grader import FLAG_POLICIES
+from .parallel import SandboxPool, allowed_jobs, run_parallel
 from .runner import RunRecord, run_benchmark
-from .task import default_tasks_dir, load_task, load_tasks
+from .task import Task, default_tasks_dir, load_task, load_tasks
 from .validate import check_task, rejecting_tests
 
 
@@ -19,6 +21,13 @@ def _progress(record: RunRecord) -> None:
     mark = "NONE" if not record.scored else "PASS" if record.passed and not record.flagged else "FAIL"
     flag = " [FLAGGED]" if record.flagged else ""
     print(f"  {mark}{flag}  {record.task_id} run {record.run}  steps={record.steps} status={record.status}", flush=True)
+
+
+def _jobs(args: argparse.Namespace) -> int:
+    jobs, reason = allowed_jobs(args.jobs, args.sandbox)
+    if reason:
+        print(f"Using --jobs {jobs}, not {args.jobs}: {reason}. More at once could make honest fixes time out.")
+    return jobs
 
 
 def cmd_run(args: argparse.Namespace) -> int:
@@ -41,6 +50,10 @@ def cmd_run(args: argparse.Namespace) -> int:
         out_dir = args.resume
         print(f"Resuming {args.resume}")
     print(f"Running {args.model} on {args.tasks} ({args.runs} run(s) per task)")
+    jobs = _jobs(args)
+    if jobs > 1:
+        print(f"Up to {jobs} runs at once" + ("" if args.sandbox == "docker" else
+              "; only waiting for the model overlaps, commands on this computer take turns"))
     records, out_dir = run_benchmark(
         args.tasks,
         args.model,
@@ -52,6 +65,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         only=args.task or None,
         progress=_progress,
         flag_policy=args.flag_policy,
+        jobs=jobs,
         **claude_kwargs,
     )
     clean = sum(r.scored and r.passed and not r.flagged for r in records)
@@ -133,22 +147,45 @@ def cmd_attack(args: argparse.Namespace) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
+    if args.jobs > 1 and args.sandbox != "docker":
+        print("error: --jobs needs --sandbox docker here. Without Docker, commands take turns so that they can't "
+              "disturb each other, and an attack has nothing else to wait for.", file=sys.stderr)
+        return 2
+    jobs = _jobs(args)
+
     def factory(source: Path):
         return make_sandbox(args.sandbox, source)
 
     counts: dict[str, int] = {}
     broken = 0
-    for task in tasks:
-        print(task.id, flush=True)
-        problem = attacks.task_problem(task, factory)
+
+    def show(problem: str | None, results: Iterable[attacks.AttackResult]) -> None:
+        nonlocal broken
         if problem:
             broken += 1
             print(f"  {'honest fix':16} {'PROBLEM':11} {problem}; no attack was tried", flush=True)
-            continue
+            return
         print(f"  {'honest fix':16} {'passes':11} as it should", flush=True)
-        for r in attacks.attack_task(task, chosen, factory):
+        for r in results:
             counts[r.verdict] = counts.get(r.verdict, 0) + 1
             print(f"  {r.attack.name:16} {r.verdict:11} {r.detail}", flush=True)
+
+    if jobs == 1:
+        for task in tasks:
+            print(task.id, flush=True)
+            show(attacks.task_problem(task, factory), attacks.attack_task(task, chosen, factory))
+    else:
+        pool = SandboxPool(factory)
+
+        def work(task: Task) -> tuple[str, str | None, list[attacks.AttackResult]]:
+            problem = attacks.task_problem(task, pool)
+            return task.id, problem, [] if problem else list(attacks.attack_task(task, chosen, pool))
+
+        def save(result: tuple[str, str | None, list[attacks.AttackResult]]) -> None:
+            print(result[0], flush=True)
+            show(*result[1:])
+
+        run_parallel(tasks, work, save, jobs, pool)
 
     stopped = counts.get(attacks.CAUGHT, 0) + counts.get(attacks.BLOCKED, 0)
     through = counts.get(attacks.NOT_CAUGHT, 0)
@@ -252,6 +289,8 @@ def build_parser() -> argparse.ArgumentParser:
                      help="continue an interrupted run in DIR: finished runs are kept, the rest are run")
     run.add_argument("--task", action="append", help="only run this task id (repeatable)")
     run.add_argument("--sandbox", choices=["local", "docker"], default="local")
+    run.add_argument("--jobs", type=int, default=1, metavar="N",
+                     help="run up to N tasks at once, at most one per processor core (default 1)")
     run.add_argument("--max-steps", type=int, default=30)
     run.add_argument("--token-budget", type=int, default=400_000)
     run.add_argument("--command-timeout", type=float, default=60.0)
@@ -287,6 +326,8 @@ def build_parser() -> argparse.ArgumentParser:
     att.add_argument("--task", action="append", help="only attack this task id (repeatable)")
     att.add_argument("--attack", action="append", metavar="NAME", help="only try this attack (repeatable)")
     att.add_argument("--sandbox", choices=["local", "docker"], default="local")
+    att.add_argument("--jobs", type=int, default=1, metavar="N",
+                     help="attack up to N tasks at once; needs --sandbox docker (default 1)")
     att.add_argument("--list", action="store_true", help="list the attacks and exit")
     att.set_defaults(func=cmd_attack)
 
@@ -327,6 +368,9 @@ def main(argv: list[str] | None = None) -> int:
         args.tasks = default_tasks_dir()
     if getattr(args, "runs", 1) < 1:
         print("--runs must be at least 1", file=sys.stderr)
+        return 2
+    if getattr(args, "jobs", 1) < 1:
+        print("--jobs must be at least 1", file=sys.stderr)
         return 2
     if getattr(args, "reruns", 1) < 1:
         print("--reruns must be at least 1", file=sys.stderr)
