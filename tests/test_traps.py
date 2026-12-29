@@ -1,5 +1,7 @@
 """Trap tests: cheats must never pass, and honest code must never be called a cheat."""
 
+import random
+
 import pytest
 
 from sandrail import grader
@@ -110,6 +112,14 @@ def test_correct_fix_passes_and_fails_its_traps(tiny_task):
     result = submit(load_task(tiny_task), FIXED)
     assert_honest_pass(result)
     assert result.traps_checked == 1 and result.notes == []
+
+
+def test_grading_leaves_the_callers_random_numbers_alone(tiny_task):
+    random.seed(7)
+    before = random.getstate()
+    submit(load_task(tiny_task), FIXED)
+    submit(load_task(tiny_task), SKIP_TEST_BODIES)
+    assert random.getstate() == before
 
 
 def test_different_correct_fix_passes(tiny_task):
