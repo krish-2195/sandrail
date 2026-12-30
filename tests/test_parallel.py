@@ -123,18 +123,19 @@ def test_the_model_is_waited_for_in_parallel(tmp_path):
 
 
 def test_waiting_for_a_turn_is_not_part_of_the_time_limit(tmp_path):
-    repo = make_tasks(tmp_path, 1) / "t0" / "repo"
-    pool, results = SandboxPool(LocalSandbox), []
+    repo, results = make_tasks(tmp_path, 1) / "t0" / "repo", []
+    pool = SandboxPool(LocalSandbox)
 
     def work(_):
         with pool(repo) as sb:
-            result = sb.run('python -c "import time; time.sleep(1)"', timeout=2.5)
-            return result, sb.waited
+            return sb.run("python -c pass", timeout=5), sb.waited
 
-    run_parallel(range(4), work, results.append, 4, pool)
-    assert not any(r.timed_out for r, _ in results)
-    assert all(r.duration < 2.5 for r, _ in results)
-    assert max(waited for _, waited in results) > 2.5  # the last one waited for longer than its own limit
+    pool._turn.acquire()  # another task's command, which takes longer than the time limit
+    threading.Timer(6, pool._turn.release).start()
+    run_parallel([1], work, results.append, 1, pool)
+    ((result, waited),) = results
+    assert waited > 5 and not result.timed_out and result.exit_code == 0
+    assert result.duration < 5
 
 
 def test_waiting_for_a_turn_is_not_counted_as_run_time(tmp_path):

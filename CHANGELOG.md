@@ -32,6 +32,7 @@ All notable changes to Sandrail are listed here. The format follows
 - Grading a passing patch takes up to three more pytest runs. The first one of each task also runs the
   traps on the reference solution.
 - Without Docker, each task has its own temp folder.
+- CI also runs on Windows and on Python 3.13.
 
 ### Fixed
 
