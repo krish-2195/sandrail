@@ -47,8 +47,8 @@ def test_real_world_task_is_complete(task):
     source = yaml.safe_load((task.root / "task.yaml").read_text(encoding="utf-8"))["source"]
     assert source["repository"].startswith("https://github.com/")
     assert len(source["base_commit"]) == len(source["merge_commit"]) == 40
-    assert source["license"] == "MIT"
-    assert "Permission is hereby granted, free of charge" in (task.repo_dir / "LICENSE").read_text(encoding="utf-8")
+    terms = {"MIT": "Permission is hereby granted, free of charge", "BSD-3-Clause": "Redistribution and use in source and"}
+    assert terms[source["license"]] in next(task.repo_dir.glob("LICENSE*")).read_text(encoding="utf-8")
     assert len(task.wrong_fixes()) >= 2 and task.correct_fixes()
     assert not set(task.hidden_test_files()) & set(task.files_under(task.repo_dir))
     # The report must not give away where the bug is or which tests check it.
