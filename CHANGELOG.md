@@ -23,6 +23,8 @@ All notable changes to Sandrail are listed here. The format follows
   overlaps and commands take turns, so tasks can't fail each other's tests. With `--sandbox docker`, whole
   tasks run side by side, also in `sandrail attack --jobs N`
   ([details](docs/usage.md#running-several-tasks-at-once)).
+- The first three [real bugs from open-source projects](docs/tasks.md#real-bugs-from-open-source-projects),
+  in `benchmarks/oss/`. The starter tasks are unchanged.
 - Agent commands that refer to the list of attacks are flagged, like ones that reach for the hidden tests.
 - Source files that newly refer to pytest or to test files get a note in the report. It doesn't change
   the score.
