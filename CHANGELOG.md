@@ -6,6 +6,19 @@ All notable changes to Sandrail are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Agents have a `search` tool that finds lines matching a regular expression, so they don't need `grep`
+  ([#2](https://github.com/KaranPatel001/sandrail/issues/2)). A search is stopped after 10 seconds, so a
+  pattern such as `(a+)+$` can't hold up a run.
+- `sandrail compare` shows the audited pass rate and its 95% Wilson interval when `audit.jsonl` exists.
+
+### Benchmarks
+
+- The first eight [real bugs from open-source projects](docs/tasks.md#real-bugs-from-open-source-projects),
+  in `benchmarks/oss/`. The starter tasks are unchanged. Commands that refer to this folder are flagged
+  as reading the answer key, as they already were for `benchmarks/starter/`.
+
 ## [0.5.0] - 2026-12-26
 
 ### Added

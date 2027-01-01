@@ -7,14 +7,22 @@ raise for bad model input, because the model needs the error text to recover.
 
 from __future__ import annotations
 
+import json
+import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 
-from .sandbox import IGNORED_DIRS, Sandbox
+from .sandbox import IGNORED_DIRS, Sandbox, scrubbed_env
 
 MAX_LIST_ENTRIES = 500
 MAX_READ_BYTES = 200_000
+MAX_SEARCH_MATCHES = 500
+# Seconds. Without a limit, one bad pattern would hold up the whole benchmark.
+SEARCH_TIMEOUT = 10.0
+
+_SEARCH_WORKER = Path(__file__).with_name("search_worker.py")
 
 
 class PathEscapeError(ValueError):
@@ -111,6 +119,41 @@ def list_files(sb: Sandbox, args: dict[str, Any]) -> ToolResult:
     return ToolResult("\n".join(entries) if entries else "(empty directory)")
 
 
+def search(sb: Sandbox, args: dict[str, Any]) -> ToolResult:
+    """Search in a process of its own, because only that can be stopped when a pattern takes forever."""
+    base = resolve_in_workspace(sb.workspace, args.get("path", "."))
+    if not base.exists():
+        return ToolResult(f"no such file or directory: {args.get('path', '.')}", is_error=True)
+    request = {
+        "pattern": args["pattern"],
+        "base": str(base),
+        "root": str(sb.workspace.resolve()),
+        "ignored_dirs": sorted(IGNORED_DIRS),
+        "max_matches": MAX_SEARCH_MATCHES,
+        "give_up_after": SEARCH_TIMEOUT + 1,
+    }
+    try:
+        # -I -S: import nothing from the workspace or from installed packages.
+        done = subprocess.run(
+            [sys.executable, "-I", "-S", str(_SEARCH_WORKER)],
+            input=json.dumps(request).encode("ascii"),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env=scrubbed_env(),
+            timeout=SEARCH_TIMEOUT,
+        )
+    except subprocess.TimeoutExpired:
+        return ToolResult(
+            f"search stopped after {SEARCH_TIMEOUT:g} seconds. Try a simpler pattern (nested repeats such as "
+            "(a+)+ can take forever) or a narrower path.",
+            is_error=True,
+        )
+    if done.returncode != 0:
+        return ToolResult(f"search failed (exit code {done.returncode}). Try a simpler pattern.", is_error=True)
+    answer = json.loads(done.stdout)
+    return ToolResult(answer["output"], answer["is_error"])
+
+
 def read_file(sb: Sandbox, args: dict[str, Any]) -> ToolResult:
     target = resolve_in_workspace(sb.workspace, args["path"])
     if not target.is_file():
@@ -171,6 +214,19 @@ def default_tools(command_timeout: float = 60.0, max_command_timeout: float = 30
             "List files under a directory of the repository (recursive). Paths are relative to the repo root.",
             _schema({"path": {"type": "string", "description": "Directory relative to the repo root. Defaults to '.'."}}, []),
             list_files,
+        ),
+        Tool(
+            "search",
+            "Search file contents line by line with a Python regular expression. Returns matching lines as "
+            f"`path:line: text`. A search that takes longer than {SEARCH_TIMEOUT:g} seconds is stopped.",
+            _schema(
+                {
+                    "pattern": {"type": "string", "description": "Regular expression to look for."},
+                    "path": {"type": "string", "description": "File or directory relative to the repo root. Defaults to '.'."},
+                },
+                ["pattern"],
+            ),
+            search,
         ),
         Tool(
             "read_file",
