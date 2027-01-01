@@ -46,6 +46,11 @@ All notable changes to Sandrail are listed here. The format follows
   It could hold a port and make a correct fix fail. It is now stopped before grading.
 - Ctrl-C could leave the current test run or container running.
 
+### Benchmarks
+
+- The first eight [real bugs from open-source projects](docs/tasks.md#real-bugs-from-open-source-projects),
+  in `benchmarks/oss/`. The starter tasks are unchanged.
+
 ## [0.5.0] - 2026-12-26
 
 ### Added
