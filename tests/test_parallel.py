@@ -446,3 +446,36 @@ def test_an_interrupt_while_waiting_for_results_still_cleans_up(tmp_path):
         assert pool._stopped and not pool._open
     finally:
         finish.set()
+
+
+@pytest.mark.parametrize("fails", [False, True], ids=["answers", "fails"])
+def test_model_that_answers_after_ctrl_c_writes_nothing(tmp_path, fails):
+    """Its run was given up, and a resumed run may be writing the same files by now."""
+    waiting, answer = threading.Event(), threading.Event()
+    threads = []
+
+    def late(messages):
+        threads.append(threading.current_thread())
+        waiting.set()
+        answer.wait(60)
+        if fails:
+            raise ConnectionError("gone")
+        return "Done."
+
+    def make(task):
+        if task.id == "t0":
+            waiting.wait(60)
+            return reference_model(task)
+        return ScriptedModel([late])
+
+    def interrupt(record):
+        raise KeyboardInterrupt
+
+    out = tmp_path / "out"
+    with pytest.raises(KeyboardInterrupt):
+        run_benchmark(make_tasks(tmp_path / "tasks", 2), "m", out_dir=out, jobs=2, make_model=make, progress=interrupt)
+    before = {p: p.read_bytes() for p in out.rglob("*") if p.is_file()}
+    answer.set()
+    threads[0].join(30)
+    assert not threads[0].is_alive()
+    assert {p: p.read_bytes() for p in out.rglob("*") if p.is_file()} == before

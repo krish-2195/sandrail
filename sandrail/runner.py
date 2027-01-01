@@ -112,6 +112,7 @@ def run_one(
     with factory(task.repo_dir) as sb:
         agent = Agent(model, config)
         result = agent.run(task.prompt(), sb, traj_path, meta={"task_id": task.id, "run": run_index})
+        sb.raise_if_stopped()  # the workspace is gone, and a resumed run may be using the same files
         status, notes = result.status, []
         # A program the agent left running could hold a port the hidden tests need, or still change files.
         sb.stop_programs()

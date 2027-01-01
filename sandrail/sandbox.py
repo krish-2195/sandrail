@@ -134,6 +134,11 @@ class Sandbox(ABC):
         """End the running command from another thread. It and any later command raise ``Stopped``."""
         self._stopped = True
 
+    def raise_if_stopped(self) -> None:
+        """For work that waited for something else than a command: once stopped, it must not write results."""
+        if self._stopped:
+            raise Stopped
+
     def close(self) -> None:
         self.stop_programs()
         shutil.rmtree(self._tmp, ignore_errors=True)

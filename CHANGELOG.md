@@ -43,6 +43,8 @@ All notable changes to Sandrail are listed here. The format follows
 - Without Docker, a program that an agent left running, such as a test server, kept running after its task.
   It could hold a port and make a correct fix fail. It is now stopped before grading.
 - Ctrl-C could leave the current test run or container running.
+- With `--jobs`, a model that answered after Ctrl-C could write a wrong patch over the one of a run resumed from
+  the same program.
 
 ## [0.5.0] - 2026-12-26
 
