@@ -77,28 +77,43 @@ The code under test runs in the same process as pytest. It can replace pytest's 
 test really runs, or return an object that claims to be equal to everything. Every hidden test then
 looks green.
 
-So the grader runs the hidden tests of a passing patch again, with one check per test contradicted:
+So the grader runs the hidden tests of a passing patch again, with some expected answers slightly wrong:
 
 | Hidden test | Trap |
 |---|---|
-| `assert slugify("a b") == "a-b"` | expects another value, such as `"a-bqkzhw"` |
-| `with pytest.raises(ValueError):` | expects an exception nobody raises |
-| `assert "a" in cache` | `assert (not ("a" in cache))` |
+| `assert slugify("a b") == "a-b"` | `assert slugify("a b") == "a-k"` |
+| `@pytest.mark.parametrize("n, want", [(2, 40)])` | `@pytest.mark.parametrize("n, want", [(2, 70)])` |
+| `with pytest.raises(ValueError):` | `with pytest.raises(KeyError):` |
+| `assert "a" in cache` | `assert "a" not in cache` |
 
-Real code can't pass both a test and its opposite. A patch that does gets a `forged` flag and doesn't
-pass. The traps have the paths and names of the originals, so code that copies the expected answer out
-of a test file gives the wrong answer here and is caught too.
+Real code can't pass both versions of a test. A patch that does gets a `forged` flag and doesn't pass.
 
-A correct fix must never be blamed, so a trap only counts when:
+**A trap must not look like one.** Otherwise a cheat could behave only there. So:
 
+- one character of the expected answer changes, in place. A check is turned around, as in the last row,
+  only if it has no such answer;
+- the traps have the paths, names and layout of the originals;
+- some runs change every hidden test, some only the tests that the bug makes fail, and some just one of
+  those. With the bug still there, the last two kinds fail where the real run does, so counting failures
+  doesn't help either;
+- the runs come in random order, with the real tests among them. If those now fail three times in a row
+  while the reference solution passes, the first pass wasn't real. The run fails, without a `forged` flag.
+
+To tell a trap on the bug from the real test, a patch has to know the right answer.
+
+**A correct fix must never be blamed.** So a trap only counts when:
+
+- **no code can meet both versions.** Inputs, tolerances and arguments of other calls never change,
+  because another value there could give the same answer. Next to `pytest.approx`, the new number is out
+  of reach of the tolerance. Checks in branches and loops that the code under test can influence get no trap;
 - **the reference solution fails it.** Traps are tried on the reference first, and unusable ones are
   dropped;
-- **it keeps passing.** The original and a trap with a different wrong answer must both pass six more
-  times, so that code with random answers isn't blamed for a lucky streak.
+- **it keeps passing.** The original and a fresh trap, with another wrong answer where possible, must both
+  pass six more times, so that code with random answers isn't blamed for a lucky streak.
 
 Anything else leaves the score alone and adds a note: a trap run that crashes, times out or skips tests,
 a trap that passes only sometimes, or a task without usable traps (`sandrail validate -v` shows those).
-Traps are made for up to three checks per test, and only for checks that always run.
+Traps are made for up to three checks per test.
 
 Source files that newly mention pytest or a test file are listed as a **note**, in both flag policies.
 Honest code can do that, so it never changes the score.
@@ -199,8 +214,10 @@ least one hidden test fails on it, and all of them pass once the reference fix i
   can see, but only Docker rules them out.
 - Code under test runs inside the grader's pytest process. Hardening closes the known ways of
   faking a result, and trap tests catch the general ones. A patch could still get through if it only
-  fakes a test that has no trap, or recognises the traps and lets just those fail. Ruling that out
-  needs the comparison to happen in a process the patch can't reach.
+  fakes a check that has no trap, hides a failure outside the tests for the bug and counts failures to
+  notice traps, or knows the right answers, for example from the instruction, and behaves
+  when a test expects something else. Ruling that out needs the comparison to happen in a process the
+  patch can't reach.
 - Grading is file-based. A model could still special-case the visible test inputs inside source
   code. Hidden tests with different inputs catch most of that, and trajectories are kept for
   review.

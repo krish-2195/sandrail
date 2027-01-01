@@ -227,7 +227,7 @@ def test_each_sandbox_has_its_own_temp_folder(tmp_path):
 
 
 def test_ctrl_c_keeps_finished_runs_and_stops_the_rest(tmp_path, monkeypatch):
-    monkeypatch.setattr(grader, "_check_traps", lambda *args: ([], 0, []))
+    monkeypatch.setattr(grader, "_check_traps", lambda *args: grader.TrapCheck())
     port = free_port()
     tasks = make_tasks(tmp_path / "tasks", 4)
     waiting, answer = threading.Event(), threading.Event()

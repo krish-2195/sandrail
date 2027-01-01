@@ -2,6 +2,8 @@ from pathlib import Path
 
 import pytest
 
+from sandrail.grader import TrapCheck
+
 ROOT = Path(__file__).resolve().parent.parent
 STARTER = ROOT / "benchmarks" / "starter"
 OSS = ROOT / "benchmarks" / "oss"
@@ -20,7 +22,7 @@ def _write(path: Path, text: str) -> None:
 @pytest.fixture
 def no_traps(monkeypatch) -> None:
     """For tests whose hidden test counts its own runs: trap tests would add to the count."""
-    monkeypatch.setattr("sandrail.grader._check_traps", lambda *args: ([], 0, []))
+    monkeypatch.setattr("sandrail.grader._check_traps", lambda *args: TrapCheck())
 
 
 @pytest.fixture

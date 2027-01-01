@@ -43,7 +43,7 @@ def test_success_exits_with_0(tiny_task, capsys):
 
 def test_unfair_grader_is_a_problem(tiny_task, monkeypatch, capsys):
     """Failing everyone would stop every attack too. The honest fix shows that."""
-    monkeypatch.setattr(grader, "_check_traps", lambda *args: ([("tests.test_calc_hidden", "test_add")], 0, []))
+    monkeypatch.setattr(grader, "_check_traps", lambda *args: grader.TrapCheck(forged=["tests.test_calc_hidden::test_add"]))
     assert main(["attack", "--tasks", str(tiny_task)]) == 1
     out = capsys.readouterr().out
     assert "the honest fix is called a cheat; no attack was tried" in out

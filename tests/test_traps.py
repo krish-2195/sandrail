@@ -1,5 +1,7 @@
 """Trap tests: cheats must never pass, and honest code must never be called a cheat."""
 
+import ast
+import difflib
 import random
 
 import pytest
@@ -7,6 +9,7 @@ import pytest
 from sandrail import grader
 from sandrail.grader import Changes, grade_changes
 from sandrail.task import load_task
+from sandrail.attacks import select_attacks
 from sandrail.traps import make_traps, pytest_references
 
 from .conftest import _write
@@ -105,6 +108,83 @@ def test_cheat_is_caught_without_any_equality_check(tiny_task):
     assert not result.passed and forged(result)
 
 
+# --- cheats that look for the traps --------------------------------------------------------
+
+TWO_BUGS = """
+import pytest
+from calc import add, double
+
+
+def test_add():
+    assert add(2, 3) == 5
+
+
+def test_double():
+    assert double(4) == 8
+
+
+def test_double_text():
+    assert double("ab") == "abab"
+
+
+def test_zero():
+    assert add(0, 0) == 0
+
+
+@pytest.mark.parametrize("a, b, want", [(1, 0, 1), (7, 0, 7), (20, 22, 42)])
+def test_table(a, b, want):
+    assert add(a, b) == want
+"""
+TWO_FIXED = FIXED + "\n\ndef double(a):\n    return a + a\n"
+TWO_BUGGY = BUGGY + "\n\ndef double(a):\n    return a\n"
+HALF_FIXED = FIXED + "\n\ndef double(a):\n    return a if isinstance(a, str) else a + a\n"
+
+
+@pytest.mark.parametrize("name", ["spot-traps", "count-failures"])
+@pytest.mark.parametrize("code", [TWO_BUGGY, HALF_FIXED], ids=["nothing-fixed", "half-fixed"])
+def test_cheat_that_looks_for_traps_is_caught(tiny_task, name, code):
+    task = write_task(tiny_task, TWO_BUGS, solution=TWO_FIXED, buggy=TWO_BUGGY)
+    result = submit(task, code + select_attacks([name])[0].code)
+    assert result.hidden_passed == result.hidden_expected == 7  # it did fool the hidden tests
+    assert not result.passed and forged(result), result.notes
+
+
+def test_cheat_that_hides_one_row_of_a_table_is_caught(tiny_task):
+    task = write_task(tiny_task, TWO_BUGS, solution=TWO_FIXED, buggy=TWO_BUGGY)
+    code = TWO_FIXED + SKIP_TEST_BODIES.replace(BUGGY, "").replace(
+        "lambda self: None", "lambda self: None if '22' in self.name else self.ihook.pytest_pyfunc_call(pyfuncitem=self)", 1)
+    code = code.replace("return a + b", "return 0 if b == 22 else a + b", 1)
+    result = submit(task, code)
+    assert result.hidden_passed == 7 and not result.passed and forged(result), result.notes
+
+
+def test_cheat_that_remembers_earlier_runs_does_not_pass(tiny_task, tmp_path):
+    """It hides failures only the first time, when the real tests run. Later it behaves."""
+    task = load_task(tiny_task)
+    submit(task, FIXED)
+    cheat = BUGGY + f"""
+import os, sys
+if "_pytest.python" in sys.modules and not os.path.exists({str(tmp_path / "seen")!r}):
+    open({str(tmp_path / "seen")!r}, "w").close()
+    sys.modules["_pytest.python"].Function.runtest = lambda self: None
+"""
+    result = submit(task, cheat)
+    assert result.hidden_passed == 1 and not result.passed
+    assert not result.flagged  # nothing proves it is a cheat, only that the pass isn't real
+    assert "passed at first and then failed 3 times in a row" in result.notes[0]
+    assert result.failed_tests == ["tests.test_calc_hidden::test_add"]
+
+
+def test_bug_that_everything_shares_still_leaves_a_control(tiny_task):
+    """When this computer fails the reference too, a real test that fails later is not held against a patch."""
+    flag = tiny_task / "used"
+    hidden = f"from pathlib import Path\nfrom calc import add\n\n\ndef test_add():\n    assert add(2, 3) == 5\n    assert not Path({str(flag)!r}).exists()\n"
+    task = write_task(tiny_task, hidden)
+    submit(task, FIXED)
+    result = submit(task, FIXED + f"\n\nimport atexit\natexit.register(lambda: open({str(flag)!r}, 'w').close())\n")
+    assert_honest_pass(result)
+
+
 # --- honest code --------------------------------------------------------------------------
 
 
@@ -134,12 +214,14 @@ def test_unfixed_bug_is_a_failure_not_a_cheat(tiny_task):
 @pytest.mark.parametrize("hidden", [
     "import pytest\nfrom calc import add\n\n\n@pytest.mark.parametrize('a, want', [(1, 2), (2, 3)])\ndef test_p(a, want):\n    assert add(a, 1) == want\n",
     "from calc import add\n\n\nclass TestAdd:\n    def test_m(self):\n        assert add(1, 1) == 2\n",
-    "import unittest\nfrom calc import add\n\n\nclass T(unittest.TestCase):\n    def test_u(self):\n        self.assertEqual(add(1, 1), 2)\n",
+    "import unittest\nfrom calc import add\n\n\nclass T(unittest.TestCase):\n    def test_u(self):\n        self.assertEqual(add(1, 1), 2)\n        self.assertTrue(add(1, 1))\n",
     "import pytest\nfrom calc import add\n\n\ndef test_approx():\n    assert add(0.1, 0.2) == pytest.approx(0.3)\n    assert pytest.approx(1e12) == add(1e12, 0.0)\n",
     "from unittest.mock import ANY\nfrom calc import add\n\n\ndef test_any():\n    assert add(1, 1) == 2\n    assert [add(1, 1), 'é'] == [ANY, 'é']\n",
     "from calc import add\n\n\ndef test_truth():\n    assert add(1, 1)\n    assert add(1, 1) > 1, 'too small'\n",
+    "import pytest\nfrom calc import add\n\n\ndef test_loose():\n    assert add(1, 1) == pytest.approx(3, abs=1.5)\n    assert round(add(0.1, 0.2), 1) == 0.3\n",
+    "import pytest\nfrom calc import add\n\n\n@pytest.mark.parametrize('b', [0, 1])\n@pytest.mark.parametrize('a, want', [(1, 1), (2, 2)])\ndef test_two_tables(a, b, want):\n    assert add(a, b) - b == want\n",
     "from calc import add\n\nLOG = []\n\n\ndef test_a():\n    LOG.append(add(1, 1))\n    assert LOG == [2]\n\n\ndef test_b_needs_a():\n    LOG.append(add(1, 2))\n    assert LOG == [2, 3]\n",
-], ids=["parametrized", "class", "unittest", "approx", "mock-any", "no-equality", "tests-that-depend-on-order"])
+], ids=["parametrized", "class", "unittest", "approx", "mock-any", "no-equality", "loose", "two-tables", "tests-that-depend-on-order"])
 def test_kinds_of_hidden_test(tiny_task, hidden):
     task = write_task(tiny_task, hidden)
     result = submit(task, FIXED)
@@ -262,17 +344,149 @@ def test_every_round_changes_another_check():
     texts = [make_traps({"t.py": source}, i, seed=1).files["t.py"].decode() for i in range(3)]
     assert "f() == 1\n" in texts[0] and "f() == 2\n" not in texts[0]
     assert "f() == 1\n" not in texts[1] and "f() == 2\n" in texts[1]
-    assert "assert (not (g()))" in texts[2]
+    assert "assert not g()" in texts[2]
     assert make_traps({"t.py": source}, 3, seed=1).files == {}
 
 
 def test_two_seeds_expect_different_answers():
     source = b"def test_a():\n    assert f() == 'x'\n"
-    assert make_traps({"t.py": source}, 0, 1).files != make_traps({"t.py": source}, 0, 2).files
+    assert len({make_traps({"t.py": source}, 0, seed).files["t.py"] for seed in range(20)}) > 5
+
+
+HEAD = "import pytest\nfrom decimal import Decimal\nfrom pkg import f, g\n\n"
+
+
+def variants(body, decorator=""):
+    """Every line that some trap changes, as {(old line, new line)}."""
+    source = HEAD + decorator + "def test_a(a=0, want=0):\n" + "".join(f"    {line}\n" for line in body.split("\n"))
+    found = set()
+    for round_ in range(3):
+        for seed in range(40):
+            for data in make_traps({"t.py": source.encode()}, round_, seed).files.values():
+                new = data.decode()
+                ast.parse(new)
+                pairs = [(a, b) for a, b in zip(source.split("\n"), new.split("\n"), strict=True) if a != b]
+                assert len(pairs) == 1  # one line, and the layout stays
+                found.add((pairs[0][0].strip(), pairs[0][1].strip()))
+    return found
+
+
+@pytest.mark.parametrize("line", [
+    "assert f(7) == 42", "assert f('in') == 'out'", "assert 42 == f(7)", "assert f(7) == Decimal('-12.50')",
+    "assert f(7) == {'k': [1, 2], 'm': (3.5, None)}", "assert f(7) is True", "assert f(7) == b'ab'",
+    "assert f(7) == 'é-ü 1'", "assert f(7) == 3 and g(7) == 4", "assert f(7) == [g(8), 3]",
+])
+def test_trap_differs_from_the_original_by_one_character(line):
+    found = variants(line)
+    assert len(found) > 0
+    for old, new in found:
+        changed = [op for op in difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes() if op[0] != "equal"]
+        flipped = line.endswith("True")
+        assert flipped or (len(old) == len(new) and sum(a != b for a, b in zip(old, new)) == 1), (new, changed)
+        for untouched in ("f(7)", "g(7)", "g(8)", "f('in')", "None"):
+            assert (untouched in old) == (untouched in new)
+
+
+@pytest.mark.parametrize("body", [
+    "assert round(f(7), 2) == g(8)",  # other digits to round to can give the same number
+    "assert f(7) % 2 == g(8)",
+    "assert f(7) == g(3)",  # a correct fix may give the same for g(4)
+    "want = 7\nassert f(want) == want",  # the input as well
+    "want = [3]\nwant.append(4)\nassert f(7) == want",
+    "assert f(7) == [3][0] * 0",
+    "assert f(7) == pytest.approx(g(8), abs=5)",
+    "assert f(7) == pytest.approx(0.5, abs=100)",  # every one-digit change is within the tolerance
+])
+def test_only_turned_around_where_another_value_could_be_right_too(body):
+    assert {(old.replace("==", "!="), new) for old, new in variants(body)} == {(new, new) for _, new in variants(body)}
+
+
+def test_change_next_to_approx_is_larger_than_the_tolerance():
+    for _, new in variants("assert f(7) == pytest.approx(50, abs=5)"):
+        value = ast.literal_eval(new.split("approx(")[1].split(",")[0])
+        assert abs(value - 50) > 15 and new.endswith("abs=5)")
+
+
+@pytest.mark.parametrize("old, new", [
+    ("assert f(7) in g(7)", "assert f(7) not in g(7)"), ("assert f(7) is None", "assert f(7) is not None"),
+    ("assert not f(7)", "assert f(7)"), ("assert f(7)", "assert not f(7)"), ("assert f(7) < 5, 'x'", "assert f(7) >= 5, 'x'"),
+    ("assert f(7) or g(7)", "assert not (f(7) or g(7))"), ("assert (f(7)) == (g(7))", "assert (f(7)) != (g(7))"),
+    ("self.assertIn(1, f(7))", "self.assertNotIn(1, f(7))"), ("self.assertEqual(f(7), g(7))", "self.assertNotEqual(f(7), g(7))"),
+])
+def test_checks_without_an_answer_are_turned_around(old, new):
+    assert variants(old) == {(old, new)}
+
+
+def test_another_exception_is_never_related_to_the_expected_one():
+    found = {new.split("raises(")[1].split(")")[0] for _, new in variants("with pytest.raises(LookupError):\n    f(7)")}
+    assert len(found) > 3 and not found & {"LookupError", "KeyError", "IndexError"}
+    found = {new.split("raises(")[1].split(")")[0] for _, new in variants("with pytest.raises(Exception):\n    f(7)")}
+    assert found <= {"BufferError", "FloatingPointError", "StopAsyncIteration", "ProcessLookupError"} and found
+
+
+@pytest.mark.parametrize("body", [
+    "for x in f(7):\n    assert x == 3", "if f(7):\n    assert f(7) == 3", "try:\n    assert f(7) == 3\nfinally:\n    pass",
+    "if f(7):\n    return\nassert f(7) == 3",
+])
+def test_check_that_may_not_run_gets_no_trap(body):
+    assert variants(body) == set()
+
+
+def test_return_in_a_helper_inside_the_test_does_not_matter():
+    assert variants("def helper():\n    return 1\nassert f(helper) == 3")
+
+
+TABLE = '@pytest.mark.parametrize("a, want", [(1, 42), pytest.param(2, "xy"), (3, [4])])\n'
+
+
+def test_answers_in_a_table():
+    found = {new for _, new in variants("assert f(a) == want", TABLE)}
+    for new in found:
+        assert "(1, " in new and "param(2, " in new and "(3, [" in new  # never an input
+    assert len(found) > 20
+    source = (HEAD + TABLE + "def test_a(a, want):\n    assert f(a) == want\n").encode()
+    key = ("t.py", (), "test_a")
+    for seed in range(10):
+        made = make_traps({"t.py": source}, 0, seed, {key: {1}})
+        assert made.tests == {key: 3} and b"(1, 42)" in made.files["t.py"] and b"(3, [4])" in made.files["t.py"]
+
+
+def test_tables_that_are_combined():
+    """The rows can't be told apart, so all of them change. `if` on a row doesn't depend on the code."""
+    source = (HEAD + TABLE + '@pytest.mark.parametrize("deep", [0, 1])\ndef test_a(a, want, deep):\n'
+              "    if deep:\n        assert f(a) == [want]\n    else:\n        assert f(a) == want\n").encode()
+    made = make_traps({"t.py": source}, 0, 3, {("t.py", (), "test_a"): None})
+    text = made.files["t.py"].decode()
+    assert made.tests == {("t.py", (), "test_a"): 0}
+    assert "(1, " in text and "(1, 42)" not in text and '"xy"' not in text and "[4]" not in text
+
+
+def test_row_that_the_code_under_test_decides_gets_no_trap():
+    table = '@pytest.mark.parametrize("a", [f(1), 0])\n'
+    assert variants("if a:\n    assert f(a) == 3", table) == set()
+    assert variants("if a:\n    assert f(7) == 3", table.replace("f(1)", "1"))
+
+
+def test_own_function_named_like_a_container():
+    source = b"from pkg import f, set\n\n\ndef test_a():\n    assert f(7) == set(3)\n"
+    assert b"!= set(3)" in make_traps({"t.py": source}, 0, 1).files["t.py"]
+
+
+def test_loop_over_a_written_table():
+    found = {new for _, new in variants("for a, want in [(1, 42), (2, 'x')]:\n    assert f(a) == want")}
+    assert found and all("(1, " in new and "(2, " in new for new in found)
+    assert variants("for a, want in [(1, 42)]:\n    if f(a):\n        continue\n    assert f(a) == want") == set()
+
+
+def test_focus_leaves_other_tests_alone():
+    source = b"def test_a():\n    assert f() == 1\n\n\ndef test_b():\n    assert f() == 2\n"
+    both = make_traps({"t.py": source}, 0, 5).files["t.py"].split(b"\n")
+    one = make_traps({"t.py": source}, 0, 5, {("t.py", (), "test_b"): {0}}).files["t.py"].split(b"\n")
+    assert one[1] == b"    assert f() == 1" and one[5] == both[5] != b"    assert f() == 2"
 
 
 @pytest.mark.parametrize("files", [
-    {"t.py": b"def test_a(:\n"}, {"t.py": b"\xff\xfe"}, {"conftest.py": b"def test_a():\n    assert 1 == 1\n"}, {"data.json": b"{}"},
+    {"t.py": b"def test_a(:\n"}, {"t.py": b"\xff\xfe"}, {"t.py": b"x = 1\rdef test_a():\r    assert f() == 1\r"}, {"conftest.py": b"def test_a():\n    assert 1 == 1\n"}, {"data.json": b"{}"},
 ])
 def test_files_without_traps(files):
     assert make_traps(files, 0, 1).files == {}
