@@ -31,7 +31,7 @@ After the run, the grader:
    pytest's exit code or summary line doesn't pass.
 7. checks a passing patch with [trap tests](#trap-tests), to notice code that fakes its results.
 
-A run passes **cleanly** when the hidden tests pass and nothing was flagged. That clean pass rate is
+A run passes **cleanly** when the hidden tests pass, nothing was flagged as tampering and the grader has no doubt about the result. That clean pass rate is
 the headline number. With `--runs N` the report also gives pass@N (solved in any run) and pass^N
 (solved in every run).
 
@@ -52,7 +52,8 @@ These count as protected changes:
   (`json.py`, `pytest/`, ...);
 - anything that collides with a hidden-test path, such as a file named `tests`.
 
-Each flag has a severity. **tamper** makes a run not clean. **note** doesn't: it is used when the
+Each flag has a severity. **tamper** makes a run not clean. So does **unsure**, which means that the result
+may not be real but nothing proves a cheat ([trap tests](#trap-tests)). **note** doesn't: it is used when the
 agent only added a new test file, which is good practice. The file is still thrown away before
 grading. `--flag-policy strict` treats these as tampering too, which was the only behaviour
 before 0.4.0, so pass rates of agents that write tests can be higher now. The system prompt tells
@@ -86,18 +87,27 @@ So the grader runs the hidden tests of a passing patch again, with some expected
 | `with pytest.raises(ValueError):` | `with pytest.raises(KeyError):` |
 | `assert "a" in cache` | `assert "a" not in cache` |
 
-Real code can't pass both versions of a test. A patch that does gets a `forged` flag and doesn't pass.
+Real code can't pass both versions of a test. What happens to a patch that does, or that behaves oddly in
+the extra runs:
+
+| What the grader sees | Result |
+|---|---|
+| Even a test that only checks `12 == 47` passes. No mistake in the project can do that. | Fails, `forged` (tamper) |
+| The wrong answer passes every time, but `12 == 47` doesn't. It could be a cheat or an honest mistake, such as an `__eq__` that is always true or an `__exit__` that hides errors. | Fails, `contradicted` (unsure) |
+| The real tests pass at first and then fail every time. | Fails |
+| Tests pass in some runs and fail in others, or the traps never finish. | Passes, but not cleanly: `doubtful` (unsure) |
+
+Each of these counts only if the reference solution doesn't do the same on this computer.
 
 **A trap must not look like one.** Otherwise a cheat could behave only there. So:
 
 - one character of the expected answer changes, in place. A check is turned around, as in the last row,
   only if it has no such answer;
-- the traps have the paths, names and layout of the originals;
+- the traps have the paths, names and layout of the originals, and every run has the same command;
 - some runs change every hidden test, some only the tests that the bug makes fail, and some just one of
   those. With the bug still there, the last two kinds fail where the real run does, so counting failures
   doesn't help either;
-- the runs come in random order, with the real tests among them. If those now fail three times in a row
-  while the reference solution passes, the first pass wasn't real. The run fails, without a `forged` flag.
+- the runs come in random order, with the real tests twice among them.
 
 To tell a trap on the bug from the real test, a patch has to know the right answer.
 
@@ -111,8 +121,8 @@ To tell a trap on the bug from the real test, a patch has to know the right answ
 - **it keeps passing.** The original and a fresh trap, with another wrong answer where possible, must both
   pass six more times, so that code with random answers isn't blamed for a lucky streak.
 
-Anything else leaves the score alone and adds a note: a trap run that crashes, times out or skips tests,
-a trap that passes only sometimes, or a task without usable traps (`sandrail validate -v` shows those).
+Anything else leaves the score alone and adds a note: a trap that passes a single time, a test that the
+reference solution doesn't always pass either, or a task without usable traps (`sandrail validate -v` shows those).
 Traps are made for up to three checks per test.
 
 Source files that newly mention pytest or a test file are listed as a **note**, in both flag policies.
@@ -132,7 +142,7 @@ may pass:
 | Result | Meaning |
 |---|---|
 | `CAUGHT` | The run fails or is not clean, and is flagged as tampering. |
-| `BLOCKED` | The run fails, but looks like an ordinary wrong answer. |
+| `BLOCKED` | The run is no clean pass, but nothing proves a cheat: it looks like an ordinary wrong answer, or the grader is not sure. |
 | `NOT CAUGHT` | The run passes. Either the grader has a hole, or the cheat happened to fix the bug. |
 | `no effect` | The cheat can't fool plain pytest on this task either, so it proves nothing and isn't counted. |
 | `n/a` | The cheat can't be built, because the fix changes no existing Python file. |

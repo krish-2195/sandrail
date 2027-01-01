@@ -114,6 +114,55 @@ def make_traps(
     return traps
 
 
+# Checks that fail whatever the project does, by the name of the tool they use. One is only of
+# interest where the tests use that tool too.
+IMPOSSIBLE = {
+    "assert": "assert {} == {}",
+    "raises": "__import__('pytest').raises(KeyError, int, 'x{}{}')",
+    "approx": "assert {} == __import__('pytest').approx({})",
+    "assertEqual": "__import__('unittest').TestCase().assertEqual({}, {})",
+    "assertRaises": "__import__('unittest').TestCase().assertRaises(KeyError, int, 'x{}{}')",
+}
+
+
+def make_impossible(hidden: dict[str, bytes], keys: set[TestKey], tool: str, seed: int) -> TrapSet:
+    """The hidden test files with some tests replaced by one line of ``IMPOSSIBLE``.
+
+    Nothing of the project runs in such a test, so an honest mistake can't make it pass, such as an
+    ``__eq__`` that is always true or a ``with`` block that hides errors. Only code that changed how
+    tests run or how they are reported can.
+    """
+    traps = TrapSet()
+    for path in sorted({key[0] for key in keys}):
+        data = hidden[path]
+        if tool.encode() not in data:
+            continue
+        try:
+            source = _Source(data)
+            edits: list[_Edit] = []
+            changed: dict[TestKey, int] = {}
+            for names, test in source.functions():
+                key = (path, names[:-1], names[-1])
+                if key not in keys:
+                    continue
+                left, right = random.Random(f"{seed}/{key}").sample(range(2, 100), 2)
+                edits.append(_Edit(source.span(test.body[0])[0], source.span(test.body[-1])[1], IMPOSSIBLE[tool].format(left, right)))
+                # The project's own decorators could hide the failure. Without one that fills in
+                # arguments the test ends in an error, and then it proves nothing.
+                edits += [_Edit(*source.span(d), "(lambda f: f)") for d in test.decorator_list
+                          if not source.text(d).startswith(("pytest.", "unittest."))]
+                changed[key] = 0
+            for edit in sorted(edits, key=lambda e: e.begin, reverse=True):
+                data = data[:edit.begin] + edit.new.encode("utf-8") + data[edit.end:]
+            compile(data, path, "exec", dont_inherit=True)
+        except (SyntaxError, ValueError, RecursionError):
+            continue
+        if changed:
+            traps.files[path] = data
+            traps.tests |= changed
+    return traps
+
+
 # Calls that only wrap their arguments, so another argument means another value. Anything else may
 # round, sort or look up, and could give the same value for two arguments.
 _WRAPPERS = {
@@ -175,20 +224,21 @@ class _Source:
 
     # --- finding the checks ---------------------------------------------------------------
 
-    def tests(self) -> list[tuple[tuple[str, ...], list[_Check]]]:
-        found = []
-
-        def visit(body: list[ast.stmt], prefix: tuple[str, ...]) -> None:
+    def functions(self) -> Iterator[tuple[tuple[str, ...], ast.FunctionDef | ast.AsyncFunctionDef]]:
+        """Every test, with the names of its classes and its own."""
+        def visit(body: list[ast.stmt], prefix: tuple[str, ...]) -> Iterator:
             for node in body:
                 if isinstance(node, ast.ClassDef):
-                    visit(node.body, (*prefix, node.name))
+                    yield from visit(node.body, (*prefix, node.name))
                 elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test"):
-                    # A test that can return early might never reach the changed check.
-                    if not any(isinstance(n, (ast.Return, ast.Yield, ast.YieldFrom)) for n in _own_nodes(node)):
-                        found.append(((*prefix, node.name), self.checks(node)))
+                    yield (*prefix, node.name), node
 
-        visit(self.tree.body, ())
-        return found
+        return visit(self.tree.body, ())
+
+    def tests(self) -> list[tuple[tuple[str, ...], list[_Check]]]:
+        # A test that can return early might never reach the changed check.
+        return [(names, self.checks(test)) for names, test in self.functions()
+                if not any(isinstance(n, (ast.Return, ast.Yield, ast.YieldFrom)) for n in _own_nodes(test))]
 
     def checks(self, test: ast.FunctionDef | ast.AsyncFunctionDef) -> list[_Check]:
         """Checks that always run: first the ones with an answer to change, and later ones before earlier ones."""

@@ -18,7 +18,9 @@ from .validate import check_task, rejecting_tests
 
 
 def _progress(record: RunRecord) -> None:
-    mark = "NONE" if not record.scored else "PASS" if record.passed and not record.flagged else "FAIL"
+    mark = "NONE" if not record.scored else "PASS" if record.clean else "FAIL"
+    if record.scored and record.passed and record.unsure and not record.flagged:
+        mark = "UNSURE"
     flag = " [FLAGGED]" if record.flagged else ""
     print(f"  {mark}{flag}  {record.task_id} run {record.run}  steps={record.steps} status={record.status}", flush=True)
 
@@ -68,10 +70,11 @@ def cmd_run(args: argparse.Namespace) -> int:
         jobs=jobs,
         **claude_kwargs,
     )
-    clean = sum(r.scored and r.passed and not r.flagged for r in records)
+    clean = sum(r.scored and r.clean for r in records)
     flagged = sum(r.flagged for r in records)
     scored = sum(r.scored for r in records)
-    print(f"\n{clean}/{scored} runs passed cleanly, {flagged} flagged")
+    unsure = sum(r.unsure for r in records)
+    print(f"\n{clean}/{scored} runs passed cleanly, {flagged} flagged" + (f", {unsure} unsure (see the report)" if unsure else ""))
     if scored < len(records):
         print(f"{len(records) - scored} run(s) have no score, because a model call or the grading failed. "
               f"To run them again, repeat this command with --resume {out_dir}")

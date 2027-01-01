@@ -218,6 +218,8 @@ def test_decide_infra_and_errors():
     assert decide(rec(status="model_error"), [], None, []).verdict == "infra"
     v = decide(rec(False), [E, E], OK, [])
     assert v.verdict == "infra" and v.needs_review
+    v = decide(rec(), [P, PR, P], OK, [], doubts=["it varies"])
+    assert (v.verdict, v.needs_review) == ("suspected_false_pass", True)
     v = decide(rec(), [P, E, P], OK, [])
     assert v.verdict == "pass" and "1 of 3 re-grades errored" in v.reasons[1]
 

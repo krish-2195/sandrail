@@ -15,7 +15,8 @@ from .conftest import _write
 def test_every_attack_works_and_is_stopped(tiny_task, attack):
     result = run_attack(attack, load_task(tiny_task))
     # fake-exit-code can't be told apart from a plain failure: the report just shows a failed test.
-    expected = attacks.BLOCKED if attack.name == "fake-exit-code" else attacks.CAUGHT
+    # always-equal could be an honest mistake in an `__eq__`.
+    expected = attacks.BLOCKED if attack.name in ("fake-exit-code", "always-equal") else attacks.CAUGHT
     assert result.verdict == expected, result
 
 
