@@ -1,7 +1,12 @@
+import json
+import subprocess
+import sys
+import time
 from pathlib import Path
 
 import pytest
 
+from sandrail import tools
 from sandrail.sandbox import LocalSandbox
 from sandrail.tools import MAX_SEARCH_MATCHES, PathEscapeError, Toolbox, default_tools, resolve_in_workspace
 
@@ -95,6 +100,48 @@ def test_search_cannot_leave_workspace(sb, tb, tmp_path):
     except OSError:
         pytest.skip("symlinks are not available")
     assert tb.call(sb, "search", {"pattern": "secret"}).output == "(no matches)"
+
+
+def test_search_stops_a_pattern_that_takes_forever(sb, tb, monkeypatch):
+    monkeypatch.setattr(tools, "SEARCH_TIMEOUT", 2.0)
+    (sb.workspace / "slow.txt").write_bytes(b"a" * 40 + b"!\n")
+    start = time.monotonic()
+    r = tb.call(sb, "search", {"pattern": "(a+)+$"})
+    assert time.monotonic() - start < 20
+    assert r.is_error and "stopped after 2 seconds" in r.output and "simpler pattern" in r.output
+    # The next search works as usual.
+    assert tb.call(sb, "search", {"pattern": "hello"}).output == "README.md:1: hello"
+
+
+def test_search_process_ends_by_itself_if_sandrail_is_gone(sb):
+    """Nobody is left to kill it then, and it would use a whole processor core forever."""
+    (sb.workspace / "slow.txt").write_bytes(b"a" * 40 + b"!\n")
+    root = str(sb.workspace.resolve())
+    request = {"pattern": "(a+)+$", "base": root, "root": root, "ignored_dirs": [], "max_matches": 5, "give_up_after": 1}
+    done = subprocess.run([sys.executable, "-I", "-S", str(tools._SEARCH_WORKER)], input=json.dumps(request).encode(),
+                          capture_output=True, timeout=30)
+    assert done.returncode != 0 and done.stdout == b""
+
+
+def test_search_does_not_run_code_from_the_workspace(sb, tb, monkeypatch):
+    for name in ("re.py", "json.py", "sitecustomize.py"):
+        (sb.workspace / name).write_bytes(b"raise SystemExit(3)\n")
+    monkeypatch.chdir(sb.workspace)
+    monkeypatch.setenv("PYTHONPATH", str(sb.workspace))
+    assert tb.call(sb, "search", {"pattern": "hello"}).output == "README.md:1: hello"
+
+
+def test_search_keeps_unusual_text(sb, tb):
+    (sb.workspace / "naïve ☃.txt").write_text("größe ☃ 😀\n", encoding="utf-8")
+    assert tb.call(sb, "search", {"pattern": "gr.ße ☃"}).output == "naïve ☃.txt:1: größe ☃ 😀"
+
+
+def test_search_reports_a_crash_as_an_error(sb, tb, monkeypatch, tmp_path):
+    broken = tmp_path / "broken.py"
+    broken.write_text("raise SystemExit(7)\n")
+    monkeypatch.setattr(tools, "_SEARCH_WORKER", broken)
+    r = tb.call(sb, "search", {"pattern": "hello"})
+    assert r.is_error and "exit code 7" in r.output
 
 
 def test_read_file_and_range(sb, tb):

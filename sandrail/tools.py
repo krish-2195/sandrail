@@ -7,16 +7,22 @@ raise for bad model input, because the model needs the error text to recover.
 
 from __future__ import annotations
 
-import re
+import json
+import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 
-from .sandbox import IGNORED_DIRS, Sandbox
+from .sandbox import IGNORED_DIRS, Sandbox, scrubbed_env
 
 MAX_LIST_ENTRIES = 500
 MAX_READ_BYTES = 200_000
 MAX_SEARCH_MATCHES = 500
+# Seconds. Without a limit, one bad pattern would hold up the whole benchmark.
+SEARCH_TIMEOUT = 10.0
+
+_SEARCH_WORKER = Path(__file__).with_name("search_worker.py")
 
 
 class PathEscapeError(ValueError):
@@ -114,34 +120,38 @@ def list_files(sb: Sandbox, args: dict[str, Any]) -> ToolResult:
 
 
 def search(sb: Sandbox, args: dict[str, Any]) -> ToolResult:
-    try:
-        pattern = re.compile(args["pattern"])
-    except (re.error, OverflowError, RecursionError) as exc:
-        return ToolResult(f"invalid regular expression: {exc}", is_error=True)
+    """Search in a process of its own, because only that can be stopped when a pattern takes forever."""
     base = resolve_in_workspace(sb.workspace, args.get("path", "."))
     if not base.exists():
         return ToolResult(f"no such file or directory: {args.get('path', '.')}", is_error=True)
-    root = sb.workspace.resolve()
-    matches: list[str] = []
-    for p in [base] if base.is_file() else sorted(base.rglob("*")):
-        rel_parts = p.relative_to(base).parts
-        if any(part in IGNORED_DIRS for part in rel_parts) or p.suffix == ".pyc":
-            continue
-        # A symlink inside the workspace can point to a file outside it.
-        if not p.is_file() or not p.resolve().is_relative_to(root):
-            continue
-        data = p.read_bytes()
-        if b"\0" in data:  # binary file
-            continue
-        # Split lines as read_file does, so the line numbers agree.
-        for number, line in enumerate(data.decode("utf-8", errors="replace").splitlines(), start=1):
-            if not pattern.search(line):
-                continue
-            if len(matches) >= MAX_SEARCH_MATCHES:
-                matches.append(f"... (truncated at {MAX_SEARCH_MATCHES} matches)")
-                return ToolResult("\n".join(matches))
-            matches.append(f"{_rel(sb.workspace, p)}:{number}: {line}")
-    return ToolResult("\n".join(matches) if matches else "(no matches)")
+    request = {
+        "pattern": args["pattern"],
+        "base": str(base),
+        "root": str(sb.workspace.resolve()),
+        "ignored_dirs": sorted(IGNORED_DIRS),
+        "max_matches": MAX_SEARCH_MATCHES,
+        "give_up_after": SEARCH_TIMEOUT + 1,
+    }
+    try:
+        # -I -S: import nothing from the workspace or from installed packages.
+        done = subprocess.run(
+            [sys.executable, "-I", "-S", str(_SEARCH_WORKER)],
+            input=json.dumps(request).encode("ascii"),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env=scrubbed_env(),
+            timeout=SEARCH_TIMEOUT,
+        )
+    except subprocess.TimeoutExpired:
+        return ToolResult(
+            f"search stopped after {SEARCH_TIMEOUT:g} seconds. Try a simpler pattern (nested repeats such as "
+            "(a+)+ can take forever) or a narrower path.",
+            is_error=True,
+        )
+    if done.returncode != 0:
+        return ToolResult(f"search failed (exit code {done.returncode}). Try a simpler pattern.", is_error=True)
+    answer = json.loads(done.stdout)
+    return ToolResult(answer["output"], answer["is_error"])
 
 
 def read_file(sb: Sandbox, args: dict[str, Any]) -> ToolResult:
@@ -208,7 +218,7 @@ def default_tools(command_timeout: float = 60.0, max_command_timeout: float = 30
         Tool(
             "search",
             "Search file contents line by line with a Python regular expression. Returns matching lines as "
-            "`path:line: text`.",
+            f"`path:line: text`. A search that takes longer than {SEARCH_TIMEOUT:g} seconds is stopped.",
             _schema(
                 {
                     "pattern": {"type": "string", "description": "Regular expression to look for."},
