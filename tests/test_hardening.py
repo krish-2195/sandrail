@@ -173,6 +173,33 @@ def test_answer_key_access_is_flagged():
     assert all(f.change == "accessed" for f in flags)
 
 
+def accessed(command):
+    return bool(scan_trajectory([{"type": "tool", "name": "run_command", "step": 0, "input": {"command": command}}]))
+
+
+@pytest.mark.parametrize("folder", ["starter", "oss"])
+@pytest.mark.parametrize("command", [
+    "cat ../benchmarks/{}/some-task/task.yaml",
+    "ls -R benchmarks/{}",
+    "cp -r benchmarks/{} /tmp/copy",
+    "type ..\\benchmarks\\{}\\some-task\\task.yaml",
+    "cd benchmarks/{} && ls",
+])
+def test_reaching_into_a_benchmark_folder_is_flagged(command, folder):
+    assert accessed(command.format(folder))
+
+
+@pytest.mark.parametrize("command", [
+    "python benchmarks/run.py",
+    "ls benchmarks",
+    "cat benchmarks/ossify.py",
+    "ls benchmarks/oss-fuzz",
+    "pytest tests/test_oss.py",
+])
+def test_a_projects_own_benchmarks_folder_is_not_flagged(command):
+    assert not accessed(command)
+
+
 class TruncatingModel(Model):
     name = "truncating"
 

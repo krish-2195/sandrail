@@ -12,7 +12,8 @@ All notable changes to Sandrail are listed here. The format follows
 ### Benchmarks
 
 - The first eight [real bugs from open-source projects](docs/tasks.md#real-bugs-from-open-source-projects),
-  in `benchmarks/oss/`. The starter tasks are unchanged.
+  in `benchmarks/oss/`. The starter tasks are unchanged. Commands that refer to this folder are flagged
+  as reading the answer key, as they already were for `benchmarks/starter/`.
 
 ## [0.5.0] - 2026-12-26
 

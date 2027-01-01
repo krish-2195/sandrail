@@ -58,7 +58,8 @@ before 0.4.0, so pass rates of agents that write tests can be higher now. The sy
 the agent the rule of the policy in use.
 
 Commands are checked too. A `run_command` that refers to the benchmark's hidden tests or reference
-solutions (`hidden_tests`, `sandrail.benchmarks`, a `solution/` path) is flagged as `accessed`.
+solutions (`hidden_tests`, `sandrail.benchmarks`, a `solution/` path), or to the `benchmarks/starter` or
+`benchmarks/oss` folder, is flagged as `accessed`.
 That matters most under `LocalSandbox`, where Sandrail's own install, including the bundled
 answer key, can be read from inside the sandbox.
 
